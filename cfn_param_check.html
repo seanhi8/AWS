@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CFN パラメータシート チェック</title>
+<style>
+:root{--bg:#f4f5f2;--pn:#fff;--ink:#1c2321;--mu:#667069;--ln:#d9ddd6;--ac:#14594f;--ok:#1d7a46;--okb:#e2f3e8;--ng:#a3262a;--ngb:#f9e4e3;--wn:#8a5a00;--wnb:#fbf0d6}
+@media(prefers-color-scheme:dark){:root{--bg:#161a18;--pn:#1f2522;--ink:#e6eae7;--mu:#98a39c;--ln:#343c38;--ac:#58b5a3;--ok:#7bd69b;--okb:#1c3326;--ng:#ff9b9b;--ngb:#3b2020;--wn:#f0c36a;--wnb:#3a3118}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Yu Gothic UI","Meiryo UI",Meiryo,sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mu);margin:0 0 22px;font-size:13px}
+.pn{background:var(--pn);border:1px solid var(--ln);border-radius:6px;padding:18px 20px;margin-bottom:16px}
+.pn h2{font-size:15px;margin:0 0 10px}
+label{display:block;margin:10px 0 3px;font-weight:600;font-size:13px}
+input[type=file],select,textarea,input[type=text]{width:100%;padding:8px;border:1px solid var(--ln);border-radius:4px;background:var(--bg);color:var(--ink);font:inherit}
+textarea{height:60px;font-family:Consolas,monospace;font-size:13px}
+.hint{color:var(--mu);font-size:12px;margin:3px 0 0}
+button{font:inherit;padding:9px 18px;border-radius:4px;border:1px solid var(--ac);background:var(--ac);color:#fff;cursor:pointer}
+button.sec{background:none;color:var(--ac)}button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:14px}
+#banner{display:none;padding:16px 20px;border-radius:6px;font-size:20px;font-weight:700;margin-bottom:12px}
+.b-ok{background:var(--okb);color:var(--ok)}.b-ng{background:var(--ngb);color:var(--ng)}.b-er{background:var(--wnb);color:var(--wn)}
+.warn{background:var(--wnb);color:var(--wn);padding:10px 14px;border-radius:4px;font-size:13px;margin-bottom:12px;white-space:pre-wrap}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 14px}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--ln);padding:6px 8px;text-align:left;vertical-align:top}
+td.m{font-family:Consolas,monospace;word-break:break-all}
+.s{white-space:nowrap;font-weight:700}.s-ng{color:var(--ng)}.s-ok{color:var(--ok)}.s-wn{color:var(--wn)}
+</style></head><body><main>
+<h1>CFN パラメータシート チェック</h1>
+<p class="sub">Excel のパラメータシートを基準に、CFN テンプレートの設定値を照合します。ファイルはこのブラウザ内でのみ処理され、外部へ送信されません。</p>
+<section class="pn"><h2>1. ファイルを選択</h2>
+<label for="xl">パラメータシート（.xlsx）</label><input id="xl" type="file" accept=".xlsx,.xlsm">
+<label for="tp">CFN テンプレート（.yaml / .yml / .json）</label><input id="tp" type="file" accept=".yaml,.yml,.json,.template,.txt">
+<label for="sh">対象シート</label><select id="sh"><option value="*">（Excel を選択してください）</option></select>
+<p class="hint">「すべてのシート」では、リソース論理ID・プロパティパス・設定値の列が見つかったシートをすべて読みます（見つからないシートは警告のうえ読み飛ばします）。</p>
+</section>
+<section class="pn"><h2>2. 読み取る行と列（空欄なら自動判定）</h2>
+<div class="g">
+<div><label for="hr">ヘッダ行（行番号）</label><input id="hr" type="text" inputmode="numeric" placeholder="例: 4"></div>
+<div><label for="cid">リソース論理ID の列</label><input id="cid" type="text" placeholder="列名 または 列記号（例: B）"></div>
+<div><label for="cpa">プロパティパス の列</label><input id="cpa" type="text" placeholder="列名 または 列記号（例: C）"></div>
+<div><label for="cva">設定値 の列</label><input id="cva" type="text" placeholder="列名 または 列記号（例: D）"></div>
+<div><label for="r0">チェックする開始行</label><input id="r0" type="text" inputmode="numeric" placeholder="例: 5"></div>
+<div><label for="r1">チェックする終了行</label><input id="r1" type="text" inputmode="numeric" placeholder="例: 120"></div>
+</div>
+<p class="hint">列はヘッダ行の見出し文字、または列記号（A, B, …）で指定できます。ヘッダ行を指定した場合は、その行だけで見出しを探します。「すべてのシート」を選んだ場合は、同じ指定を全シートに適用します。</p>
+</section>
+<section class="pn"><h2>3. オプション</h2>
+<label for="pm">パラメータ上書き（1 行に 1 件、KEY=VALUE）</label><textarea id="pm" placeholder="Env=prod"></textarea>
+<p class="hint">Parameters に Default がない、または Default と異なる値でシートを作成している場合に指定します。</p>
+<div class="g"><div><label for="rg">リージョン（任意）</label><input id="rg" type="text" placeholder="例: ap-northeast-1"></div>
+<div><label for="sn">スタック名（任意）</label><input id="sn" type="text" placeholder="例: xeus-dev-ecs-service"></div></div>
+<p class="hint">テンプレートが AWS::Region / AWS::StackName を参照している場合に、その値として使います。</p>
+<label><input id="ex" type="checkbox"> Excel に記載のない属性も一覧に含める（参考情報。差異件数には含めません）</label>
+<div class="row"><button id="go">チェック開始</button></div></section>
+<div id="banner"></div><div id="out"></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+const SENS=/(password|passwd|secret|token|credential|private|userdata|accesskey|api[_-]?key)/i,MASK='***（マスク）';
+let XL=null;
+
+/* ---------- XLSX（zip + XML を自前で読む。値のみ取得） ---------- */
+async function unzip(buf){
+ const v=new DataView(buf),u=new Uint8Array(buf);let e=u.length-22;
+ while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;
+ if(e<0)throw new Error('xlsx として読み込めません（zip 形式ではありません）');
+ const n=v.getUint16(e+10,true);let p=v.getUint32(e+16,true);const o={};
+ for(let i=0;i<n;i++){
+  const m=v.getUint16(p+10,true),cs=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),lo=v.getUint32(p+42,true);
+  o[new TextDecoder().decode(u.subarray(p+46,p+46+nl))]={m,cs,lo};p+=46+nl+xl+cl}
+ return async name=>{const f=o[name];if(!f)return null;
+  const s=f.lo+30+v.getUint16(f.lo+26,true)+v.getUint16(f.lo+28,true),d=u.subarray(s,s+f.cs);
+  if(f.m===0)return new TextDecoder().decode(d);
+  return await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()}}
+async function readXlsx(buf){
+ const get=await unzip(buf),P=s=>new DOMParser().parseFromString(s,'application/xml');
+ const wb=P(await get('xl/workbook.xml')),rl=P(await get('xl/_rels/workbook.xml.rels')),rt={};
+ for(const r of rl.getElementsByTagName('Relationship'))rt[r.getAttribute('Id')]=r.getAttribute('Target');
+ const ss=[],sx=await get('xl/sharedStrings.xml');
+ if(sx)for(const si of P(sx).getElementsByTagName('si'))ss.push([...si.getElementsByTagName('t')].filter(t=>t.parentNode.nodeName!=='rPh').map(t=>t.textContent).join(''));
+ const sheets={};
+ for(const s of wb.getElementsByTagName('sheet')){
+  let t=rt[s.getAttribute('r:id')];t=t.startsWith('/')?t.slice(1):'xl/'+t;
+  const rows={};
+  for(const c of P(await get(t)).getElementsByTagName('c')){
+   const m=/([A-Z]+)(\d+)/.exec(c.getAttribute('r')),ty=c.getAttribute('t'),v=c.getElementsByTagName('v')[0];let val=null;
+   if(ty==='inlineStr')val=[...c.getElementsByTagName('t')].map(x=>x.textContent).join('');
+   else if(v){val=v.textContent;if(ty==='s')val=ss[+val];else if(ty==='b')val=val==='1'?'true':'false'}
+   if(val!==null&&val!=='')(rows[+m[2]]??={})[m[1]]=val}
+  sheets[s.getAttribute('name')]=rows}
+ return sheets}
+const HID=/論理\s*ID|^ID$|ロジカル|^リソース(名|ID)$/i,HPA=/^(プロパティパス|プロパティ名?|パス|path)$/i,HVA=/^(設定値|値|value)$/i;
+function detect(rows,only){
+ for(const r of only?[only]:[1,2,3,4,5,6,7,8,9,10]){let a,b,c;
+  for(const[k,v]of Object.entries(rows[r]||{})){const s=String(v).trim();if(!a&&HID.test(s))a=k;else if(!b&&HPA.test(s))b=k;else if(!c&&HVA.test(s))c=k}
+  if(a&&b&&c)return{r,a,b,c}}return null}
+function colOf(spec,rows,hr){spec=spec.trim();if(!spec)return null;
+ for(const r of hr?[hr]:[1,2,3,4,5,6,7,8,9,10])for(const[k,v]of Object.entries(rows[r]||{}))if(String(v).trim()===spec)return k;
+ return/^[A-Za-z]{1,3}$/.test(spec)?spec.toUpperCase():null}
+function locate(rows,o){
+ const au=detect(rows,o.hr),hr=o.hr||(au?au.r:0),a=o.cid?colOf(o.cid,rows,o.hr):au&&au.a,b=o.cpa?colOf(o.cpa,rows,o.hr):au&&au.b,c=o.cva?colOf(o.cva,rows,o.hr):au&&au.c;
+ return a&&b&&c?{r:hr,a,b,c}:null}
+const HPN=/^(パラメータ名|パラメータ|parameter\s*name|parameter)$/i;
+function findParamHeader(rows,hr){
+ for(const r of hr?[hr]:[1,2,3,4,5,6,7,8,9,10]){let pn,va;
+  for(const[k,v]of Object.entries(rows[r]||{})){const s=String(v).trim();if(!pn&&HPN.test(s))pn=k;else if(!va&&HVA.test(s))va=k}
+  if(pn&&va)return{r,pn,va}}return null}
+function extractParamSheet(nm,rows,warns,o){
+ const au=findParamHeader(rows,o.hr),hr=o.hr||(au?au.r:0);
+ const pn=o.cid?colOf(o.cid,rows,o.hr):au&&au.pn;
+ const va=o.cva?colOf(o.cva,rows,o.hr):au&&au.va;
+ if(!pn||!va){warns.push(`シート「${nm}」: パラメータ名または設定値の列が見つからないため読み飛ばしました`);return[]}
+ const out=[],skipped=[];
+ for(const r of Object.keys(rows).map(Number).sort((a,b)=>a-b)){
+  if(r<=hr||r<o.r0||r>o.r1)continue;const w=rows[r],name=w[pn],val=w[va];
+  if(!name||!String(name).trim()){if(val!==undefined)skipped.push(r);continue}
+  const pName=String(name).trim();
+  if(val===undefined||String(val).trim()===''){skipped.push(r);out.push({sheet:nm,row:r,isParam:true,id:'Parameters.'+pName,path:'Default',val:''});continue}
+  out.push({sheet:nm,row:r,isParam:true,id:'Parameters.'+pName,path:'Default',val})}
+ if(skipped.length)warns.push(`シート「${nm}」: 設定値が空の行（${skipped.slice(0,20).join(', ')}${skipped.length>20?' ほか':''}）は空文字（""）として照合しました`);
+ return out}
+function extract(sheets,sel,warns,o){
+ const out=[],names=sel==='*'?Object.keys(sheets):[sel];
+ for(const nm of names){
+  if(nm.trim()==='概要')continue;
+  const rows=sheets[nm];if(!rows)continue;
+  if(nm.trim()==='Parameters'){out.push(...extractParamSheet(nm,rows,warns,o));continue}
+  const h=locate(rows,o);
+  if(!h){warns.push(`シート「${nm}」: 必須の 3 列（リソース論理ID / プロパティパス / 設定値）が見つからないため読み飛ばしました（ヘッダ行・列を手動で指定することもできます）`);continue}
+  let id='';const skipped=[];
+  for(const r of Object.keys(rows).map(Number).sort((a,b)=>a-b)){
+   if(r<=h.r||r<o.r0||r>o.r1)continue;const w=rows[r],p=w[h.b],v=w[h.c];
+   if(w[h.a])id=String(w[h.a]).trim();
+   if(p===undefined&&v===undefined)continue;
+   if(p===undefined||v===undefined||!id){skipped.push(r);continue}
+   out.push({sheet:nm,row:r,id,path:String(p).trim(),val:v})}
+  if(skipped.length)warns.push(`シート「${nm}」: プロパティパスまたは設定値が空のためチェックしなかった行: ${skipped.slice(0,20).join(', ')}${skipped.length>20?' ほか':''}（要記入の空欄であれば正常です。数式セルが空に見える場合は、Excel で開いて保存し直してください）`)}
+ if(!out.length)throw new Error('チェック対象の行がありません（シート・列名を確認してください）');
+ return out}
+
+/* ---------- YAML（CloudFormation で使う範囲のサブセット） ---------- */
+function tag(n,v){return n==='Ref'?{Ref:v}:n==='Condition'?{Condition:v}:n==='GetAtt'?{'Fn::GetAtt':typeof v==='string'?v.split('.'):v}:{['Fn::'+n]:v}}
+function yamlParse(src){
+ const R=src.replace(/^\uFEFF/,'').split(/\r?\n/);let i=0;
+ const ind=s=>s.length-s.trimStart().length;
+ const cut=s=>{let q=0;for(let k=0;k<s.length;k++){const c=s[k];if(q){if(c===q)q=0}else if(c==='"'||c==="'")q=c;else if(c==='#'&&(k===0||s[k-1]===' '))return s.slice(0,k)}return s};
+ const nxt=()=>{while(i<R.length){const t=cut(R[i]).trim();if(t===''||t==='---'||t==='...')i++;else return true}return false};
+ const q=s=>{s=s.trim();if(s[0]==='"'){try{return JSON.parse(s)}catch{return s.slice(1,-1)}}return s.slice(1,-1).replace(/''/g,"'")};
+ const sc=s=>{s=s.trim();if(s[0]==='"'||s[0]==="'")return q(s);if(/^[&*][A-Za-z_]/.test(s))throw new Error('YAML のアンカー / エイリアスには未対応です（'+(i)+' 行付近）');if(/^(true|false)$/i.test(s))return s.toLowerCase();if(s==='~'||s==='null')return null;return s};
+ const bal=t=>{let d=0,q=0;for(const c of t){if(q){if(c===q)q=0}else if(c==='"'||c==="'")q=c;else if('[{'.includes(c))d++;else if(']}'.includes(c))d--}return d<=0};
+ function flow(s){let p=0;const ws=()=>{while(s[p]===' ')p++};
+  function str(){ws();if(s[p]==='"'||s[p]==="'"){const c=s[p];let e=p+1;while(s[e]!==c||(c==='"'&&s[e-1]==='\\'))e++;const r=q(s.slice(p,e+1));p=e+1;return r}
+   let e=p;while(e<s.length&&!',]}'.includes(s[e]))e++;const r=sc(s.slice(p,e));p=e;return r}
+  function key(){ws();if(s[p]==='"'||s[p]==="'")return str();let e=p;while(s[e]!==':')e++;const r=s.slice(p,e).trim();p=e;return r}
+  function v(){ws();const c=s[p];
+   if(c==='['){p++;const a=[];ws();while(s[p]!==']'){a.push(v());ws();if(s[p]===',')p++;ws()}p++;return a}
+   if(c==='{'){p++;const o={};ws();while(s[p]!=='}'){const k=key();ws();p++;o[k]=v();ws();if(s[p]===',')p++;ws()}p++;return o}
+   if(c==='!'){const m=/^!(\w+)\s*/.exec(s.slice(p));p+=m[0].length;return tag(m[1],v())}
+   return str()}
+  return v()}
+ function plain(cur){const a=[];while(i<R.length){const l=R[i],t=cut(l).trim();if(t===''){i++;continue}if(ind(l)<=cur)break;a.push(t);i++}return sc(a.join(' '))}
+ function value(rest,cur,same){
+  rest=rest.trim();const m=/^!(\w+)\s*(.*)$/.exec(rest);
+  if(m)return tag(m[1],value(m[2],cur,same));
+  if(rest===''){if(!nxt())return null;const n=ind(R[i]),t=cut(R[i]).trim();
+   if(n>cur)return/^-(\s|$)/.test(t)||ML.test(t)?block(n):plain(cur);
+   if(same&&n===cur&&/^-(\s|$)/.test(t))return block(n);return null}
+  if(/^[|>]/.test(rest)){const fold=rest[0]==='>',L=[];let bi=-1;
+   while(i<R.length){const l=R[i];if(l.trim()===''){L.push('');i++;continue}const n=ind(l);if(n<=cur)break;if(bi<0)bi=n;L.push(l.slice(bi));i++}
+   while(L.length&&L[L.length-1]==='')L.pop();const r=fold?L.join(' '):L.join('\n');return rest.includes('-')?r:r+'\n'}
+  if(rest[0]==='['||rest[0]==='{'){let t=rest;while(!bal(t)&&i<R.length)t+=' '+cut(R[i++]).trim();return flow(t)}
+  return sc(rest)}
+ const MAP=/^("[^"]*"|'[^']*'|.+?):(?:\s+(.*))?$/,ML=/^("[^"]*"|'[^']*'|[^\s!\[{"'|>#&*][^#]*?):(\s|$)/;
+ function block(n){
+  nxt();const t=R[i].trim();
+  if(/^-(\s|$)/.test(t)){const a=[];
+   while(nxt()&&ind(R[i])===n&&/^-(\s|$)/.test(R[i].trim())){
+    const line=R[i],rest=cut(line.slice(line.indexOf('-')+1)),off=line.indexOf('-')+1+(rest.length-rest.trimStart().length);
+    if(rest.trim()===''){i++;a.push(value('',n))}
+    else if(ML.test(rest.trim())){R[i]=' '.repeat(off)+rest.trimStart();a.push(block(off))}
+    else{i++;a.push(value(rest,n))}}
+   return a}
+  const o={};
+  while(nxt()&&ind(R[i])===n){const line=cut(R[i]).trim(),m=MAP.exec(line);
+   if(!m)throw new Error('YAML を解析できません（'+(i+1)+' 行目）: '+line);
+   const k=m[1][0]==='"'||m[1][0]==="'"?q(m[1]):m[1].trim();i++;o[k]=value(m[2]||'',n,true)}
+  return o}
+ nxt();return block(ind(R[i]))}
+function loadTemplate(text){try{return JSON.parse(text)}catch{}return yamlParse(text)}
+
+/* ---------- 解決 / 展開 / 比較 ---------- */
+function resolver(tpl,ov,sn,rg){
+ const P={};for(const[k,d]of Object.entries(tpl.Parameters||{}))if(d&&d.Default!==undefined)P[k]=d.Default;Object.assign(P,ov);
+ const PS={'AWS::StackName':sn||'<StackName>','AWS::Region':rg||'<Region>','AWS::AccountId':'<AccountId>','AWS::Partition':'aws','AWS::URLSuffix':'amazonaws.com'};
+ const U=x=>'<UNRESOLVED:'+x+'>',ref=n=>n in P?P[n]:n in PS?PS[n]:U('Ref '+n);let cnt=0;
+ const res=n=>{
+  if(++cnt>200000)throw new Error('テンプレートの構造が大きすぎます（展開が 200000 ノードを超えました）');
+  if(Array.isArray(n))return n.map(res);
+  if(n&&typeof n==='object'){const k=Object.keys(n);
+   if(k.length===1){const f=k[0],v=n[f];
+    if(f==='Ref')return ref(v);
+    if(f==='Fn::Sub'){let t,ex={};if(Array.isArray(v)){t=v[0];for(const[a,b]of Object.entries(v[1]||{}))ex[a]=res(b)}else t=v;
+     return String(t).replace(/\$\{([^}]+)\}/g,(m,x)=>x[0]==='!'?'${'+x.slice(1)+'}':x in ex?ex[x]:x.includes('.')?U('GetAtt '+x):ref(x))}
+    if(f==='Fn::Join'){const l=res(v[1]);return Array.isArray(l)?l.join(v[0]):U('Join')}
+    if(f==='Fn::FindInMap'){const m=v.map(res);try{return tpl.Mappings[m[0]][m[1]][m[2]]}catch{return U('FindInMap')}}
+    if(f==='Fn::Select'){const l=res(v[1]),x=l&&l[+res(v[0])];return x!==undefined&&Array.isArray(l)?x:U('Select')}
+    if(f.startsWith('Fn::'))return U(f.slice(4))}
+   return Object.fromEntries(Object.entries(n).map(([a,b])=>[a,res(b)]))}
+  return n};
+ return res}
+const nt=o=>Array.isArray(o)?o.map(nt):o&&typeof o==='object'?Object.fromEntries(Object.entries(o).map(([k,v])=>{v=nt(v);if(k==='Tags'&&Array.isArray(v)&&v.length&&v.every(t=>t&&typeof t==='object'&&'Key'in t&&'Value'in t))v=Object.fromEntries(v.map(t=>[t.Key,t.Value]));return[k,v]})):o;
+const flat=(o,p='',r={})=>{if(Array.isArray(o))o.forEach((v,i)=>flat(v,p+'['+i+']',r));else if(o&&typeof o==='object')for(const k in o)flat(o[k],p?p+'.'+k:k,r);else r[p]=o;return r};
+const norm=v=>{if(v==null)return'';if(typeof v==='boolean')return String(v);const s=String(v).trim();if(/^(true|false)$/i.test(s))return s.toLowerCase();return/^[-+]?\d+\.0+$/.test(s)?s.replace(/\.0+$/,''):s};
+function compare(rows,act,extra){
+ const out=[],known={};
+ for(const r of rows){
+  const a=act[r.id];let p=r.path;(known[r.id]??=new Set());
+  if(a&&!(p in a)&&('Properties.'+p)in a)p='Properties.'+p;known[r.id].add(p);
+  const e=norm(r.val);let s,av='';
+  if(!a)s='リソースなし';else if(!(p in a))s='項目なし';
+  else{av=norm(a[p]);s=av===e?'一致':av.includes('<UNRESOLVED:')?'要確認':'不一致'}
+  const m=SENS.test(r.path)||SENS.test(e)||SENS.test(av);
+  out.push({sheet:r.sheet,row:r.row,id:r.id,path:r.path,exp:m?MASK:e,act:m&&av?MASK:av,s})}
+ if(extra)for(const id in known){const a=act[id];if(!a)continue;
+  for(const p in a)if(p.startsWith('Properties.')&&!known[id].has(p)){const v=norm(a[p]);out.push({id,path:p,exp:'',act:SENS.test(p)||SENS.test(v)?MASK:v,s:'Excel未記載'})}}
+ return out}
+
+/* ---------- 画面 ---------- */
+const pad=n=>String(n).padStart(2,'0');
+function report(rs,warns,names){
+ const d=new Date(),diffs=rs.filter(r=>r.s!=='一致'&&r.s!=='Excel未記載'),L=['CFN パラメータシート チェック結果',
+  `実行日時   : ${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
+  `Excel      : ${names[0]}`,`テンプレート: ${names[1]}`,`総合判定   : ${diffs.length?`差異あり（${diffs.length}件）`:'一致（差異なし）'}`];
+ if(warns.length)L.push('','[注意]',...warns.map(w=>'  ・'+w));
+ L.push('','='.repeat(60));
+ if(!diffs.length)L.push('  すべての項目が一致しています。差異はありません。');
+ diffs.forEach((r,i)=>L.push(`  ${i+1}. [${r.s}] ${r.id} :: ${r.path}   (${r.sheet}  Excel行 ${r.row})`,`       Excel : ${r.exp}`,`       実際  : ${r.act}`));
+ const ex=rs.filter(r=>r.s==='Excel未記載');
+ if(ex.length){L.push('','Excel に記載のない属性（参考）');ex.forEach(r=>L.push(`  - ${r.id} :: ${r.path} = ${r.act}`))}
+ return{txt:L.join('\n')+'\n',diffs,d}}
+function show(rs,warns,names){
+ const{txt,diffs,d}=report(rs,warns,names),b=$('banner'),o=$('out');o.replaceChildren();
+ b.style.display='block';b.className=diffs.length?'b-ng':'b-ok';
+ b.textContent=diffs.length?`✘ 差異あり：${diffs.length} 件（全 ${rs.filter(r=>r.s!=='Excel未記載').length} 件中）`:'✔ 一致：差異はありません';
+ if(warns.length)o.append(el('div','warn','注意\n'+warns.join('\n')));
+ const pn=el('section','pn'),show=rs.filter(r=>r.s!=='一致'),tw=el('div','tw'),t=el('table'),hr=el('tr');
+ ['判定','リソース論理ID','プロパティパス','Excel','実際','場所'].forEach(h=>hr.append(el('th','',h)));t.append(hr);
+ for(const r of show){const tr=el('tr');
+  tr.append(el('td','s '+(r.s==='Excel未記載'?'s-wn':r.s==='要確認'?'s-wn':'s-ng'),r.s),el('td','m',r.id),el('td','m',r.path),el('td','m',r.exp),el('td','m',r.act),el('td','',r.row?`${r.sheet} / ${r.row}行`:'-'));t.append(tr)}
+ if(!show.length)pn.append(el('p','','表示する差異はありません。'));else{tw.append(t);pn.append(tw)}
+ const dl=el('button','','結果を txt で保存');
+ dl.onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+txt],{type:'text/plain;charset=utf-8'}));
+  a.download=`cfn_check_result_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.txt`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+ const r=el('div','row');r.append(dl);pn.append(r);o.append(pn)}
+function fail(m){const b=$('banner');b.style.display='block';b.className='b-er';b.textContent='エラー：'+m;$('out').replaceChildren()}
+
+function buildParamActuals(tpl){
+ const out={},defs=(tpl&&typeof tpl.Parameters==='object'&&tpl.Parameters)||{};
+ for(const[k,d]of Object.entries(defs)){
+  const defVal=(d&&typeof d==='object'&&d.Default!==undefined&&d.Default!==null)?d.Default:'';
+  out['Parameters.'+k]={'Default':defVal}}
+ return out}
+function compareParams(pRows,pAct){
+ const out=[];
+ for(const r of pRows){
+  const e=norm(r.val);
+  let s,av='';
+  if(!(r.id in pAct)){s='項目なし'}
+  else{av=norm(pAct[r.id].Default);s=av===e?'一致':'不一致'}
+  const m=SENS.test(r.id)||SENS.test(e)||SENS.test(av);
+  out.push({sheet:r.sheet,row:r.row,id:r.id,path:r.path,exp:m?MASK:e,act:m&&av?MASK:av,s})}
+ return out}
+/* 「すべてのシート」では、テンプレートのリソースに該当しないシート（概要は事前除外、Parameters は別枠照合、その他は未該当なら読み飛ばす）を扱う */
+function keepTemplateSheets(rows,tpl,warns){
+ const by={},out=[];rows.forEach(r=>(by[r.sheet]??=[]).push(r));
+ for(const[n,rs]of Object.entries(by)){
+  if(n.trim()==='概要')continue;
+  if(n.trim()==='Parameters'){out.push(...rs);continue}
+  if(rs.some(r=>r.id in tpl.Resources))out.push(...rs);
+  else warns.push(`シート「${n}」: テンプレートのリソースが 1 件も含まれていないため、チェックせず読み飛ばしました`)}
+ if(!out.length)throw new Error('テンプレートのリソースに該当する行がありません（シート・列の指定とテンプレートを確認してください）');
+ return out}
+$('xl').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;const s=$('sh');
+ try{XL=await readXlsx(await f.arrayBuffer());s.replaceChildren();
+  s.append(new Option('すべてのシート','*'));Object.keys(XL).forEach(n=>{if(n.trim()!=='概要')s.append(new Option(n,n))});$('banner').style.display='none'}
+ catch(x){XL=null;fail('Excel を読み込めません: '+x.message)}};
+$('go').onclick=async()=>{
+ try{
+  const xf=$('xl').files[0],tf=$('tp').files[0];
+  if(!xf||!XL)throw new Error('パラメータシート（.xlsx）を選択してください');
+  if(!tf)throw new Error('CFN テンプレートを選択してください');
+  const ov={};for(const l of $('pm').value.split(/\r?\n/)){if(!l.trim())continue;const k=l.indexOf('=');if(k<1)throw new Error('パラメータ上書きは KEY=VALUE 形式で指定してください: '+l);ov[l.slice(0,k).trim()]=l.slice(k+1).trim()}
+  const warns=[],num=i=>parseInt($(i).value)||0,o={hr:num('hr'),cid:$('cid').value,cpa:$('cpa').value,cva:$('cva').value,r0:num('r0'),r1:num('r1')||Infinity},rows0=extract(XL,$('sh').value,warns,o),tpl=loadTemplate(await tf.text());
+  if(!tpl||typeof tpl!=='object'||!tpl.Resources)throw new Error('テンプレートに Resources セクションがありません。CFN テンプレートを選択しているか確認してください');
+  const rows=$('sh').value==='*'?keepTemplateSheets(rows0,tpl,warns):rows0;
+  const pRows=rows.filter(r=>r.isParam),resRows=rows.filter(r=>!r.isParam);
+  const pResults=pRows.length?compareParams(pRows,buildParamActuals(tpl)):[];
+  const res=resolver(tpl,ov,$('sn').value.trim(),$('rg').value.trim()),act={};
+  for(const[id,r]of Object.entries(tpl.Resources))act[id]=flat(nt(res(r)));
+  const resResults=resRows.length?compare(resRows,act,$('ex').checked):[];
+  show([...pResults,...resResults],warns,[xf.name,tf.name])
+ }catch(x){fail(x.message)}};
+</script></main></body></html>
