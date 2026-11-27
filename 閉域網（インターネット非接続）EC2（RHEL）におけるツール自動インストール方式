@@ -1,0 +1,97 @@
+閉域網（インターネット非接続）EC2（RHEL）におけるツール自動インストール方式
+インターネット接続（IGW / NAT Gateway）を持たない閉域VPC内の Red Hat Enterprise Linux（RHEL 9.x） インスタンスに対し、S3 Gateway Endpoint と CloudFormation UserData を用いて、AWS CLI v2・SSM Agent および OS標準パッケージを完全閉域で自動導入する方式です。
+1. 全体構成と仕組み
+| 導入対象 | 取得元 | 認証・通信方式 | 備考 |
+|---|---|---|---|
+| OS標準パッケージ
+（unzip, git 等） | AWS管理の RHUI
+（実体は同リージョンのAmazon S3） | S3 Gateway Endpoint 経由
+（Red Hat標準証明書で自動認証） | 事前アップロード不要。
+dnf install がそのまま閉域で動作。 |
+| 初期導入ツール
+（AWS CLI v2, SSM Agent 等） | 自社管理の S3バケット | S3 Gateway Endpoint 経由
+（curl + バケットポリシー aws:SourceVpce） | RHEL初期状態ではAWS CLI未導入のため、IAM Role不要の curl で取得。 |
+| 業務ミドルウェア等
+（HULFT10, CLUSTERPRO 等） | 自社管理の S3バケット | S3 Gateway Endpoint 経由
+（aws s3 cp + EC2 IAM Role） | AWS CLI導入後は標準のIAM Role認証で取得。 |
+> ポイント（鶏と卵問題の解消）
+> RHEL標準の curl は EC2 の IAM Role（SigV4署名）を自動解釈できないため、そのままではプライベートS3からダウンロードできず 403 Access Denied となります。S3バケットポリシーに aws:SourceVpce 条件を設定することで、指定VPC Endpoint経由の通信に限定して curl での安全な取得を実現します。
+> 
+2. ネットワーク・権限設計の前提
+ * S3 Gateway Endpoint（無料）の作成
+   * EC2が配置されるプライベートサブネットの ルートテーブル に関連付ける。
+   * エンドポイントポリシーはデフォルト（Full Access）を維持する。
+     * ※自社バケットのみに制限すると、AWS公式の RHUI バケットへの通信が遮断され、dnf install が 403 Forbidden で失敗します。アクセス制御は IAM Role とバケットポリシー側で行います。
+ * セキュリティグループ（EC2側）
+   * アウトバウンド（Outbound）にて、S3プレフィックスリスト（pl-xxxxxxxx）宛の HTTPS（TCP 443） を許可する（デフォルトの 0.0.0.0/0 許可でも可）。
+ * EC2 IAM Role
+   * インスタンスプロファイルとして付与し、自社S3バケットに対する s3:GetObject / s3:ListBucket 権限、および SSM 利用用の AmazonSSMManagedInstanceCore を割り当てる。
+3. 構築手順・設定サンプル
+Step 1. インストーラーの事前配置
+インターネット接続可能な環境から以下を取得し、自社管理のS3バケット（例：s3://<InstallerBucketName>/tools/）へアップロードします。
+ * awscliv2.zip（AWS CLI v2）
+ * amazon-ssm-agent.rpm（SSM Agent）
+ * （必要に応じて）CloudWatch Agent、HULFT10、CLUSTERPRO X 等のインストーラー
+Step 2. S3バケットポリシーの設定（aws:SourceVpce 制限）
+指定した S3 Gateway Endpoint（vpce-xxxxxxxxxxxxxxxxx）からの読み取りのみを許可します。
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowDownloadFromSpecificVPCEndpoint",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::<InstallerBucketName>/tools/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:SourceVpce": "vpce-0123456789abcdef0"
+        }
+      }
+    }
+  ]
+}
+
+Step 3. CloudFormation テンプレート（UserData による自動導入）
+同一テンプレート内で Endpoint やバケットポリシーを作成する場合は、DependsOn を明示し、ルートと権限が有効になってから EC2 が起動するように制御します。
+MyRhelInstance:
+  Type: AWS::EC2::Instance
+  DependsOn:
+    - S3GatewayEndpoint
+    - InstallerBucketPolicy
+  Properties:
+    ImageId: ami-xxxxxxxxxxxxxxxxx # 対象RHEL 9.x (x86_64) AMI
+    InstanceType: m6i.xlarge
+    IamInstanceProfile: !Ref Ec2InstanceProfile
+    SubnetId: !Ref PrivateSubnet1
+    SecurityGroupIds:
+      - !Ref Ec2SecurityGroup
+    UserData:
+      Fn::Base64: !Sub |
+        #!/bin/bash -xe
+        # 1. RHUI経由（S3 Gateway Endpoint）で解凍ツールを導入
+        dnf install -y unzip
+
+        # 2. 自社S3バケットからインストーラーを取得（-fでHTTPエラー時に異常終了させる）
+        cd /tmp
+        curl -fO https://${InstallerBucketName}.s3.${AWS::Region}.amazonaws.com/tools/awscliv2.zip
+        curl -fO https://${InstallerBucketName}.s3.${AWS::Region}.amazonaws.com/tools/amazon-ssm-agent.rpm
+
+        # 3. AWS CLI v2 のインストール
+        unzip -q awscliv2.zip
+        ./aws/install
+
+        # 4. SSM Agent のインストール・自動起動設定
+        dnf install -y ./amazon-ssm-agent.rpm
+        systemctl enable --now amazon-ssm-agent
+
+4. 動作確認・運用上の注意点
+疎通・導入確認コマンド
+ * S3 Endpoint 疎通確認：curl -I [https://s3.ap-northeast-1.amazonaws.com](https://s3.ap-northeast-1.amazonaws.com)（タイムアウトせず 307 や 403 等のHTTPヘッダが返ればネットワーク開通済み）
+ * RHUI リポジトリ確認：dnf info unzip を実行し、Repository が rhel-9-baseos-rhui-rpms 等になっていることを確認
+ * SSM Agent 稼働確認：起動2〜3分後、AWSコンソール Systems Manager → Fleet Manager にて対象インスタンスが Online であることを確認
+ * UserData 実行ログ確認：失敗時は EC2 内の /var/log/cloud-init-output.log を確認
+設計・運用時の推奨事項
+ * curl -fO の使用：-f を付けないと、S3から 403/404 のXMLエラーが返った際にエラー内容をそのまま .rpm / .zip として保存してしまい、後続処理の原因調査が難しくなります。
+ * 本番環境での Golden AMI 化：検証フェーズでは上記 UserData 方式が手軽ですが、本番運用や多ノード展開時は、SSM Agent・AWS CLI v2・CloudWatch Agent・セキュリティ設定を組み込んだ Golden AMI を事前作成し、そこから起動する構成を推奨します。
+ * 一時的な手動導入の場合：S3バケットポリシーを変更したくない場合は、AWSコンソール等で 署名付きURL（Pre-signed URL） を発行し、curl -o <ファイル名> "<Pre-signed URL>" で取得する代替手順も利用可能です。
